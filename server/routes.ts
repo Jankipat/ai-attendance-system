@@ -247,6 +247,75 @@ export function registerRoutes(httpServer: Server, app: Express) {
     res.json(normalized);
   });
 
+  // ── Photo Attendance (AI face recognition simulation) ──────────────────────
+  // Accepts multipart OR base64 JSON. In this demo we simulate face detection
+  // by matching the total student list — in production swap with a real CV call.
+  app.post("/api/attendance/photo", auth, (req: any, res: any) => {
+    const { subjectId, imageData } = req.body;
+    if (!subjectId) return res.status(400).json({ error: "subjectId required" });
+
+    const students: any[] = storage.getStudentsInSubject(Number(subjectId));
+    if (students.length === 0) return res.json({ detected: [], total: 0 });
+
+    // Simulate face detection: each student has an 80-95% detection probability.
+    // Replace this block with a real face-recognition call in production.
+    const seed = imageData ? imageData.length : Date.now();
+    const rng = (offset: number) => {
+      const x = Math.sin(seed + offset) * 10000;
+      return x - Math.floor(x);
+    };
+
+    const detected = students.filter((s, i) => rng(i) > 0.15).map((s: any) => ({
+      id: s.id,
+      name: s.name,
+      studentId: s.studentId || s.student_id,
+      confidence: Math.round(70 + rng(s.id + 50) * 29),
+    }));
+
+    res.json({ detected, total: students.length, method: "photo_ai" });
+  });
+
+  // ── Voice Roll-Call (keyword detection simulation) ────────────────────────
+  // Accepts a transcript string. Scans for student names + "present"/"here".
+  // In production swap with a real speech-to-text + speaker-ID service.
+  app.post("/api/attendance/voice-roll", auth, (req: any, res: any) => {
+    const { subjectId, transcript } = req.body;
+    if (!subjectId) return res.status(400).json({ error: "subjectId required" });
+    if (!transcript || typeof transcript !== "string")
+      return res.status(400).json({ error: "transcript string required" });
+
+    const students: any[] = storage.getStudentsInSubject(Number(subjectId));
+    if (students.length === 0) return res.json({ present: [], total: 0 });
+
+    const lower = transcript.toLowerCase();
+    // Check if student's first or last name appears near a "present"/"here"/"yes" keyword
+    const presentKeywords = ["present", "here", "yes", "haan", "attended"];
+
+    const present = students.filter((s: any) => {
+      const nameParts = s.name.toLowerCase().split(" ");
+      // Check if any part of the name appears in the transcript
+      const nameFound = nameParts.some((part: string) => part.length > 2 && lower.includes(part));
+      if (!nameFound) return false;
+      // Look for a presence keyword within 40 chars of the name
+      for (const part of nameParts) {
+        if (part.length <= 2) continue;
+        const idx = lower.indexOf(part);
+        if (idx === -1) continue;
+        const window = lower.substring(Math.max(0, idx - 40), idx + 40);
+        if (presentKeywords.some(kw => window.includes(kw))) return true;
+      }
+      return false;
+    }).map((s: any) => ({
+      id: s.id,
+      name: s.name,
+      studentId: s.studentId || s.student_id,
+      confidence: 90,
+    }));
+
+    res.json({ present, total: students.length, method: "voice_roll_call" });
+  });
+
+
   // ── Voice match (text-based) ───────────────────────────────────────────────
   app.post("/api/voice-match", auth, (req, res) => {
     const { studentId, spoken } = req.body;
@@ -264,3 +333,5 @@ export function registerRoutes(httpServer: Server, app: Express) {
 function normalize(t: string) {
   return t.toLowerCase().replace(/[^a-z0-9 ]/g, "").trim();
 }
+
+// Append photo and voice roll-call routes after existing exports
